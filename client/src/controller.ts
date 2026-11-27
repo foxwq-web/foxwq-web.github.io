@@ -339,10 +339,11 @@ export class Controller {
   }
   audio() {
     const s = this.state.session;
-    this.sounds.setActive(s.phase === "playing" && !s.game_over);
+    const recovering = s.phase === "reconnecting" || s.phase === "resuming";
+    this.sounds.setActive(!s.game_over && (s.phase === "playing" || (recovering && this.sounds.hasPeriodVoice)));
     if (!s.spectating) this.announcements.update(s, this.state.now);
-    if (s.phase !== "playing") this.sounds.stopVoice();
-    else if (s.paused || s.counting || s.confirmation ||
+    if (s.phase !== "playing" && !recovering) this.sounds.stopVoice();
+    else if (recovering || s.paused || s.counting || s.confirmation ||
       (s.turn === 3 - s.color && s.opponentDisconnectDeadline != null)) this.sounds.stopCountdown();
     else if (s.pending) this.sounds.stopCountdown(true);
   }

@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Buffer } from "buffer";
 import { Session } from "../src/session.ts";
+import { ByoyomiAnnouncements } from "../src/clock.ts";
 import { encode } from "../src/wire.ts";
 import * as game from "../src/game.ts";
 import { actionsBlocked, blocked, boardAvailable } from "../src/state";
@@ -41,8 +42,8 @@ function setup() {
     reply(game.GAME_SVR_MGR, RoomMessageID.RM_LOGIN_GAME_SVR_MGR_REQUEST, { 1: 0 });
   };
   const fields = () => reply(game.GAME_SVR_MGR, RoomMessageID.RM_FETCH_FIELD_CFG, { 1: [{ 1: 101, 2: 19, 3: 1200, 4: 3, 5: 60, 12: 1 }] });
-  const restore = (finished = false) => reply(game.GAME_SVR, GoGameMessageID.GC_FETCH_GAME_ENV_REQUEST, {
-    1: 0, 3: [{ 1: 42, 3: "Test", 6: 1, 7: 300, 8: 3, 9: 60 }],
+  const restore = (finished = false, clock: { 7: number; 8?: number; 9: number } = { 7: 300, 8: 3, 9: 60 }) => reply(game.GAME_SVR, GoGameMessageID.GC_FETCH_GAME_ENV_REQUEST, {
+    1: 0, 3: [{ 1: 42, 3: "Test", 6: 1, ...clock }],
     4: [{ 1: 1, 2: 3, 3: 3, 4: 1 }, { 1: 1, 2: 15, 3: 15, 4: 2 }],
     6: finished ? 5 : 3, 7: 23, 10: 202, 12: game.GAME_SVR, 13: 63,
     ...(finished ? { 15: { 1: 2, 3: 3 } } : {}),
@@ -102,6 +103,29 @@ test("gateway loss preserves the board and rejoins through authentication and di
       assert.match(s.snapshot().status, /attempt 1/);
     } finally { s.close(); }
   }
+});
+
+test("rejoining the same game announces the restored deduction after a long outage", async context => {
+  context.mock.timers.enable({ apis: ["Date"], now: 100_000_000 });
+  const { s, sockets, reply, authenticate, fields, restore, start } = setup();
+  const voices: string[] = [], speaker = new ByoyomiAnnouncements(name => voices.push(name));
+  const update = () => speaker.update(s.snapshot());
+  try {
+    await start();
+    reply(game.GAME_SVR, GoGameMessageID.GC_GAME_COUNTDOWN_NOTIFY, { 2: 0, 3: 3, 4: 60, 5: 42 });
+    update();
+    sockets[1].fail("Proxy connection closed");
+    update();
+    context.mock.timers.setTime(Date.now() + 25_000);
+    await authenticate(); fields();
+    reply(game.GAME_SVR_MGR, RoomMessageID.RM_QUERY_GAME_LOCK_REQUEST, { 1: 0, 2: game.GAME_SVR, 3: 63 });
+    restore(false, { 7: 0, 9: 23 });
+    update();
+    assert.deepEqual(voices, [], "a snapshot without a period count does not replace the baseline");
+    restore(false, { 7: 0, 8: 2, 9: 23 });
+    update(); update();
+    assert.deepEqual(voices, ["periods-2"]);
+  } finally { s.close(); }
 });
 
 test("timeouts and network errors retry with progress; close cancels retries and stale opens", async context => {

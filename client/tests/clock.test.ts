@@ -63,16 +63,21 @@ test('clock ticks match traces executed from the original Fox x86 routines', () 
   }
 });
 
-test('own countdown speaks seconds and announces each local period rollover once', () => {
+test('own countdown speaks seconds and waits for confirmed period deductions', () => {
   const sounds: string[] = [], speaker = new ByoyomiAnnouncements(name => sounds.push(name));
   const state: SessionState = { ...new Session().snapshot(), phase: 'playing', color: 1, turn: 1, pending: false, moves: 0,
     clocks: { 1: { main: 0, periods: 3, byoyomi: 60, at: 0 } } };
   for (let t = 49; t < 60.5; t += 0.25) speaker.update(state, t);
   assert.deepEqual(sounds, Array.from({ length: 9 }, (_, i) => `count-${9 - i}`));
   speaker.update(state, 60.5);
-  assert.equal(sounds.at(-1), 'periods-2');
+  assert.equal(sounds.at(-1), 'count-1');
   state.clocks[1] = { main: 0, periods: 2, byoyomi: 60, at: 60.5 };
+  speaker.update(state, 60.5);
+  assert.equal(sounds.at(-1), 'periods-2');
   for (let t = 60.5; t < 121; t += 0.25) speaker.update(state, t);
+  speaker.update(state, 121);
+  assert.deepEqual(sounds.filter(name => name.startsWith('periods-')), ['periods-2']);
+  state.clocks[1] = { main: 0, periods: 1, byoyomi: 60, at: 121 };
   speaker.update(state, 121);
   assert.deepEqual(sounds.filter(name => name.startsWith('periods-')), ['periods-2', 'periods-1']);
   state.pending = true; speaker.update(state, 172);
@@ -154,7 +159,7 @@ test('native half-second cushion permits last-moment play and only own clocks ro
       session.tickClock(30.5); speaker.update(session.snapshot(), 30.5);
       speaker.update(session.snapshot(), 30.75);
       assert.equal(session.clocks[color].periods, 2);
-      assert.deepEqual(sounds, ['periods-2']);
+      assert.deepEqual(sounds, [], 'local rollover is silent');
       const opponent = 3 - color;
       session.board.turn = opponent;
       session.clocks[opponent] = { main: 0, periods: 3, byoyomi: 30, periodLength: 30, at: 0 };
@@ -162,18 +167,18 @@ test('native half-second cushion permits last-moment play and only own clocks ro
       assert.deepEqual(clockReading(session.clocks[opponent], 300, 60, false),
         { main: 0, periods: 3, seconds: 0, overtime: true });
       speaker.update(session.snapshot(), 300);
-      assert.deepEqual(sounds, ['periods-2']);
+      assert.deepEqual(sounds, []);
       session.uid = 42;
       session.gameSvrProcess(GoGameMessageID.GC_GAME_COUNTDOWN_NOTIFY, decode(encode({ 2: 0, 3: 2, 4: 30, 5: 43 })), decode(encode({})));
       assert.equal(session.clocks[opponent].periods, 2, 'opponent period changes only on server data');
       speaker.update(session.snapshot(), 0);
       speaker.update(session.snapshot(), 0);
-      assert.deepEqual(sounds, ['periods-2', 'periods-2'], 'server rollover announces the opponent’s remaining periods once');
+      assert.deepEqual(sounds, ['periods-2'], 'server rollover announces the opponent’s remaining periods once');
     } finally { session.close(); }
   }
 });
 
-test('server updates can trigger own period voices and do not duplicate local rollover', context => {
+test('server updates trigger own period voices once after a silent local rollover', context => {
   context.mock.timers.enable({ apis: ['Date'], now: 0 });
   for (const color of [1, 2]) for (const op of [108, 109]) {
     const sounds: string[] = [], speaker = new ByoyomiAnnouncements(name => sounds.push(name));
@@ -191,49 +196,103 @@ test('server updates can trigger own period voices and do not duplicate local ro
       assert.deepEqual(sounds, ['periods-2']);
       context.mock.timers.setTime(30500);
       session.tickClock(); speaker.update(session.snapshot());
+      assert.deepEqual(sounds, ['periods-2']);
       notice(1); notice(1);
       assert.deepEqual(sounds, ['periods-2', 'periods-1']);
     } finally { session.close(); }
   }
 });
 
-test('native period voice window suppresses late updates and observes changes rather than lifetime deduplication', () => {
+test('late moves only announce a period loss when Fox reports one', context => {
+  context.mock.timers.enable({ apis: ['Date'], now: 0 });
+  const session = new Session();
+  Object.assign(session, { phase: 'playing', color: 1, uid: 42, roomKey: { 1: GAME_SVR, 2: 64 } });
+  context.mock.method(session, 'sendFgwChannelMsg', () => {});
+  const sounds: string[] = [], speaker = new ByoyomiAnnouncements(name => sounds.push(name));
+  const update = () => speaker.update(session.snapshot());
+  const packet = (op: number, fields: Fields) => session.gameSvrProcess(op, decode(encode(fields)), decode(encode({})));
+  session.clocks[1] = { main: 0, periods: 3, byoyomi: 20, periodLength: 20, at: 0 };
+  try {
+    update();
+    context.mock.timers.setTime(20_500);
+    assert.equal(session.tickClock(), true);
+    update();
+    session.play(3, 3);
+    update();
+    packet(GoGameMessageID.GC_SET_PIECE_NOTIFY, { 1: 3, 2: 3, 3: 1, 4: { 2: 0, 3: 3, 4: 20 } });
+    update();
+    assert.deepEqual(sounds, [], 'Fox accepted the move without deducting a period');
+
+    packet(GoGameMessageID.GC_SET_PIECE_NOTIFY, { 1: 15, 2: 15, 3: 2 });
+    update();
+    context.mock.timers.setTime(41_500);
+    // The player can submit before the next scheduled local clock tick.
+    session.play(3, 4);
+    update();
+    assert.deepEqual(sounds, []);
+    packet(GoGameMessageID.GC_GAME_COUNTDOWN_NOTIFY, { 2: 0, 3: 2, 4: 20, 5: 42 });
+    update();
+    assert.deepEqual(sounds, ['periods-2'], 'confirmed deductions sound while the move is pending');
+    packet(GoGameMessageID.GC_SET_PIECE_NOTIFY, { 1: 3, 2: 4, 3: 1, 4: { 2: 0, 3: 2, 4: 20 } });
+    assert.equal(session.board.turn, 2);
+    update(); update();
+    assert.deepEqual(sounds, ['periods-2']);
+
+    packet(GoGameMessageID.GC_SET_PIECE_NOTIFY, { 1: 16, 2: 15, 3: 2 });
+    session.play(3, 5);
+    packet(GoGameMessageID.GC_GAME_COUNTDOWN_NOTIFY, { 2: 0, 3: 1, 4: 20, 5: 42 });
+    update();
+    packet(GoGameMessageID.GC_SET_PIECE_REQUEST, { 1: 7 });
+    update();
+    assert.equal(session.clocks[1].periods, 1);
+    assert.deepEqual(sounds, ['periods-2', 'periods-1'], 'rejection preserves a newer server clock');
+  } finally { session.close(); }
+});
+
+test('period voices announce late server changes and corrections once', () => {
   const sounds: string[] = [], speaker = new ByoyomiAnnouncements(name => sounds.push(name));
   const state: SessionState = { ...new Session().snapshot(), phase: 'playing', color: 1, turn: 1, pending: false,
     clocks: { 1: { main: 0, periods: 3, byoyomi: 30, periodLength: 30, at: 0 } } };
   speaker.update(state, 0);
   state.clocks[1].periods = 2; state.clocks[1].byoyomi = 27;
   speaker.update(state, 0);
-  assert.deepEqual(sounds, [], 'late period changes are silent');
+  assert.deepEqual(sounds, ['periods-2']);
   state.clocks[1].periods = 1; state.clocks[1].byoyomi = 28;
   speaker.update(state, 0); speaker.update(state, 0);
-  assert.deepEqual(sounds, ['periods-1'], 'two-second boundary is included');
+  assert.deepEqual(sounds, ['periods-2', 'periods-1']);
   state.clocks[1].periods = 2; state.clocks[1].byoyomi = 30;
   speaker.update(state, 0);
   state.clocks[1].periods = 1;
   speaker.update(state, 0);
-  assert.deepEqual(sounds, ['periods-1', 'periods-2', 'periods-1']);
+  assert.deepEqual(sounds, ['periods-2', 'periods-1', 'periods-2', 'periods-1']);
 });
 
-test('initial overtime readings, inactive transitions, reconnects, and new games establish silent baselines', () => {
-  for (const blocked of ['pending', 'counting', 'confirmation', 'opponent-turn'] as const) {
+test('period voices survive pauses, pending moves and reconnects in the same game', () => {
+  for (const blocked of ['counting', 'confirmation', 'paused', 'pending', 'opponent offline'] as const) {
     const sounds: string[] = [], speaker = new ByoyomiAnnouncements(name => sounds.push(name));
     const state: SessionState = { ...new Session().snapshot(), phase: 'playing', gameId: 'room-1', color: 1, turn: 1, pending: false,
       clocks: { 1: { main: 0, periods: 3, byoyomi: 30, periodLength: 30, at: 0 } } };
     speaker.update(state, 0);
-    if (blocked === 'opponent-turn') state.turn = 2;
-    else state[blocked] = true;
+    if (blocked === 'opponent offline') {
+      state.turn = 2;
+      state.opponentDisconnectDeadline = 60;
+    } else state[blocked] = true;
     state.clocks[1].periods = 2;
     speaker.update(state, 0);
-    state.turn = 1; state.pending = state.counting = state.confirmation = false;
+    state.turn = 1; state.pending = state.counting = state.confirmation = state.paused = false;
+    state.opponentDisconnectDeadline = null;
     speaker.update(state, 0);
-    assert.deepEqual(sounds, [], blocked);
+    assert.deepEqual(sounds, ['periods-2'], blocked);
     state.phase = 'reconnecting'; speaker.update(state, 0);
+    state.phase = 'resuming'; speaker.update(state, 0);
     state.phase = 'playing'; state.clocks[1].periods = 1; speaker.update(state, 0);
-    assert.deepEqual(sounds, [], 'restored last-period baseline');
-    state.gameId = 'room-2'; state.clocks[1].periods = 2; speaker.update(state, 0);
+    assert.deepEqual(sounds, ['periods-2', 'periods-1'], 'only the restored confirmed change sounds');
+    state.gameId = 'room-2'; state.archiveId = '1'; state.clocks[1].periods = 2; speaker.update(state, 0);
+    state.archiveId = '2'; state.clocks[1].periods = 1; speaker.update(state, 0);
+    assert.deepEqual(sounds, ['periods-2', 'periods-1'], 'a new game starts a silent baseline');
+    state.clocks[1].periods = 2; speaker.update(state, 0);
     state.clocks[1].periods = 1; speaker.update(state, 0);
-    assert.deepEqual(sounds, ['periods-1'], 'new game starts a new baseline');
+    assert.deepEqual(sounds, ['periods-2', 'periods-1', 'periods-2', 'periods-1']);
   }
 });
 

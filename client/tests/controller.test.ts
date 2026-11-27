@@ -660,7 +660,7 @@ test('disconnect stops the opponent countdown for either color and reconnect res
   }
 });
 
-test('controller persists the native rollover anchor before rendering and announcing it', context => {
+test('controller persists the local rollover anchor and announces the server deduction', context => {
   context.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 0 });
   const controller = new Controller(), voices: string[] = [];
   context.mock.method(controller.sounds, 'play', (name: string) => { voices.push(name); });
@@ -678,9 +678,13 @@ test('controller persists the native rollover anchor before rendering and announ
     assert.equal(controller.state.session.clocks[1].byoyomi, 30);
     assert.equal(controller.state.session.clocks[1].at, 1.5);
     assert.equal(controller.state.now, 1.5);
-    assert.deepEqual(voices, ['count-1', 'periods-2']);
+    assert.deepEqual(voices, ['count-1']);
     context.mock.timers.tick(500);
     assert.equal(session.clocks[1].at, 1.5, 'ordinary ticks do not restart the anchor');
+    assert.deepEqual(voices, ['count-1']);
+    session.readClock(1, decode(encode({ 2: 0, 3: 2, 4: 30 })), true);
+    controller.emit({ type: 'session.updated', session: session.snapshot() });
+    controller.audio(); controller.audio();
     assert.deepEqual(voices, ['count-1', 'periods-2']);
   } finally { controller.dispose(); }
 });

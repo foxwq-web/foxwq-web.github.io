@@ -10,6 +10,8 @@ export interface TimeControl {
 export interface Clock {
   main: number;
   periods: number;
+  // Last server count after a local rollover, or null if Fox omitted it.
+  confirmedPeriods?: number | null;
   byoyomi: number;
   periodLength?: number;
   at: number;

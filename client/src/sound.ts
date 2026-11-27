@@ -20,6 +20,11 @@ export class FoxSounds {
   private resuming: Promise<void> | null = null;
   private voiceRevision = 0;
   private pendingVoiceName: string | null = null;
+  private readonly periodVoices: string[] = [];
+  get hasPeriodVoice() {
+    const name = this.pendingVoiceName ?? (this.voice ? this.voiceName : null);
+    return !!name?.startsWith("periods-") || this.periodVoices.length > 0;
+  }
   constructor() {
     this.output = null;
     this.context = null;
@@ -111,7 +116,9 @@ export class FoxSounds {
     } catch { /* Older browsers may expose an unavailable audio session. */ }
     // A resume requested outside a gesture can stay pending indefinitely.
     // Retry inside this gesture rather than reusing that blocked request.
-    void this.resumeContext(true).catch(() => {});
+    void this.resumeContext(true).then(() => {
+      if (!this.pendingVoiceName && !this.voice) this.playNextPeriodVoice();
+    }).catch(() => {});
   }
   private resumeContext(fromGesture = false) {
     if (!this.context || this.context.state === "closed")
@@ -127,7 +134,12 @@ export class FoxSounds {
   play(name: string) {
     if (!this.active || !this.context || this.context.state === "closed") return;
     const placement = name === "stone" || name.startsWith("stone-capture-");
-    const voiceName = this.pendingVoiceName ?? this.voiceName;
+    const voiceName = this.pendingVoiceName ?? (this.voice ? this.voiceName : null);
+    const period = name.startsWith("periods-");
+    if (voiceName?.startsWith("periods-")) {
+      if (period) this.periodVoices.push(name);
+      if (!placement) return;
+    }
     if (
       name.startsWith("count-") &&
       (this.voice || this.pendingVoiceName) &&
@@ -144,8 +156,9 @@ export class FoxSounds {
         if (revision !== null && revision !== this.voiceRevision) return;
         if (!placement) this.pendingVoiceName = null;
         if (this.active && this.context === context && this.buffers.has(name) &&
-            performance.now() - requestedAt <= 250)
+            (period || performance.now() - requestedAt <= 250))
           this.play(name);
+        else if (period) this.playNextPeriodVoice();
       });
       return;
     }
@@ -156,15 +169,15 @@ export class FoxSounds {
       void this.resumeContext().then(() => {
         if (revision !== null && revision !== this.voiceRevision) return;
         if (!placement) this.pendingVoiceName = null;
-
-
         if (this.context !== context || context.state !== "running" ||
-            performance.now() - requestedAt > 250)
+            (!period && performance.now() - requestedAt > 250))
           return;
         this.play(name);
       }).catch(() => {
-        if (revision !== null && revision === this.voiceRevision)
+        if (revision !== null && revision === this.voiceRevision) {
           this.pendingVoiceName = null;
+          if (period) this.periodVoices.unshift(name);
+        }
       });
       return;
     }
@@ -182,12 +195,15 @@ export class FoxSounds {
       this.voice = source;
       this.voiceName = name;
       source.onended = () => {
-        if (this.voice === source) this.voice = null;
+        if (this.voice !== source) return;
+        this.voice = null;
+        this.playNextPeriodVoice();
       };
     }
   }
   stopCountdown(finishCurrent = false) {
-    if ((this.pendingVoiceName ?? this.voiceName) === "start-play") return;
+    const name = this.pendingVoiceName ?? (this.voice ? this.voiceName : null);
+    if (name === "start-play" || this.hasPeriodVoice) return;
     if (finishCurrent) {
       // A move cancels counts waiting to start, but lets the spoken clip finish.
       this.voiceRevision++;
@@ -195,10 +211,15 @@ export class FoxSounds {
     } else this.stopVoice();
   }
   stopVoice() {
+    this.periodVoices.length = 0;
     this.voiceRevision++;
     this.pendingVoiceName = null;
     this.voice?.stop();
     this.voice = null;
+  }
+  private playNextPeriodVoice() {
+    const next = this.periodVoices.shift();
+    if (next) this.play(next);
   }
 }
 

@@ -114,7 +114,7 @@ test('snapshots announce newly recovered opponent captures, without sounding old
 
 test('capture effects overlap each other and never replace or stop voice announcements', () => {
   const started: (AudioBuffer | null)[] = [], stopped: (AudioBuffer | null)[] = [];
-  const audio = Object.assign(Object.create(FoxSounds.prototype) as FoxSounds, {
+  const audio = Object.assign(new FoxSounds(), {
     active: true,
     context: { state: 'running', createBufferSource() {
       return { buffer: null as AudioBuffer | null, connect(output: unknown) { assert.equal(output, audio.output); },
@@ -330,6 +330,22 @@ test('long interruptions discard stale effects instead of replaying a backlog', 
   t.mock.method(performance, 'now', () => now);
   const s = suspendedSounds(); s.audio.play('stone'); s.audio.play('count-9');
   now = 1000; s.finish(); await flushAudio(); assert.deepEqual(s.started, []);
+});
+
+test('confirmed period voices survive delayed audio and play in order through a stopped countdown', async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const s = suspendedSounds();
+  for (const name of ['periods-2', 'periods-1']) s.audio.buffers.set(name, name as unknown as AudioBuffer);
+  s.audio.play('periods-2');
+  s.audio.play('periods-1');
+  s.audio.stopCountdown();
+  s.audio.stopCountdown(true);
+  now = 1000;
+  s.finish(); await flushAudio();
+  assert.deepEqual(s.started, ['periods-2']);
+  s.audio.voice!.onended!(new Event('ended'));
+  assert.deepEqual(s.started, ['periods-2', 'periods-1']);
 });
 
 test('failed resumes do not break gameplay and allow the next effect to retry', async () => {

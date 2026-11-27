@@ -14,7 +14,7 @@ import { Buffer } from "buffer";
 import SparkMD5 from "spark-md5";
 import * as game from "./game.ts";
 import { validateGameRoom } from "./room-validation.ts";
-import { clockReading } from "./clock.ts";
+import { clockReading, storeClockReading } from "./clock.ts";
 import { Board } from "./board.ts";
 import { placementSound } from "./sound.ts";
 import { Connection } from "./transport.ts";
@@ -80,6 +80,12 @@ type MatchWire =
   | { kind: "idle" }
   | { kind: "request"; field: number }
   | { kind: "cancel" };
+interface PendingTurn {
+  board: Board;
+  clocks: Record<string, Clock>;
+  clockUpdates?: Record<string, Clock>;
+  color: number;
+}
 export class Session {
   spectating = false;
   archived = false;
@@ -147,19 +153,12 @@ export class Session {
   color: number;
   synSeqId: number;
   boardRoomKey = "";
-  pendingMove: {
-    board: Board;
-    clocks: Record<string, Clock>;
+  pendingMove: (PendingTurn & {
     x: number;
     y: number;
-    color: number;
-  } | null;
+  }) | null;
   // A pass already applied to the board while its request is unconfirmed.
-  private pendingPass: {
-    board: Board;
-    clocks: Record<string, Clock>;
-    color: number;
-  } | null = null;
+  private pendingPass: PendingTurn | null = null;
   pending: boolean;
   pendingMessageId: number | null = null;
   private roomExit: "resigning" | "after-resignation" | null = null;
@@ -178,9 +177,7 @@ export class Session {
     if (clock && this.phase === "playing") {
       if (active && !this.paused && !(color !== this.color && this.opponentDisconnectDeadline != null)) {
         const reading = clockReading(clock, time - clock.at, DuMiaoConst.DU_MIAO_60_SEC, color === this.color);
-        Object.assign(clock, {
-          main: reading.main, periods: reading.periods, byoyomi: reading.seconds,
-        });
+        storeClockReading(clock, reading);
       }
       // Preserve the displayed time on entry; exclude the counting interval
       // when play resumes, including rejection paths without a timing packet.
@@ -537,7 +534,7 @@ export class Session {
               !(saved.turn !== saved.color && saved.opponentDisconnectDeadline != null)) {
             const time = now();
             const reading = clockReading(clock, time - clock.at, DuMiaoConst.DU_MIAO_60_SEC, saved.turn === saved.color);
-            Object.assign(clock, { main: reading.main, periods: reading.periods, byoyomi: reading.seconds, at: time });
+            storeClockReading(clock, reading, time);
           }
           this.reconnectBoard = saved;
         }
@@ -641,7 +638,7 @@ export class Session {
     if (clock && this.phase === "playing" && !this.paused && !this.counting &&
         !(this.board.turn !== this.color && this.opponentDisconnectDeadline != null)) {
       const reading = clockReading(clock, now() - clock.at, DuMiaoConst.DU_MIAO_60_SEC, this.board.turn === this.color);
-      Object.assign(clock, { main: reading.main, periods: reading.periods, byoyomi: reading.seconds, at: now() });
+      storeClockReading(clock, reading, now());
     }
     this.phase = [StoneColor.BLACK, StoneColor.WHITE].includes(this.color) && Object.keys(this.roomKey).length ? "kicked" : "error";
     this.status = reason;
@@ -1179,6 +1176,7 @@ export class Session {
           this.clocks[user.number(Game.GameUserInfo.stone_color)] = {
             main: user.number(Game.GameUserInfo.remaining_jushi_time),
             periods: user.number(Game.GameUserInfo.remaining_dumiao_num),
+            ...(!user.has(Game.GameUserInfo.remaining_dumiao_num) && { confirmedPeriods: null }),
             byoyomi: user.number(Game.GameUserInfo.remaining_dumaio_time),
             periodLength:
               m.sub(Game.StartSetPieceNotify.rule).number(Game.GameRule.dumiao_time) || this.matchSettings?.byoyomi || DuMiaoConst.DU_MIAO_60_SEC,
@@ -1296,12 +1294,7 @@ export class Session {
         const color = 3 - this.color, clock = this.clocks[color];
         if (clock && !this.paused && this.opponentDisconnectDeadline == null && this.board.turn === color) {
           const remaining = clockReading(clock, Math.max(0, now() - clock.at), DuMiaoConst.DU_MIAO_60_SEC, false);
-          Object.assign(clock, {
-            main: remaining.main,
-            periods: remaining.periods,
-            byoyomi: remaining.seconds,
-            at: now(),
-          });
+          storeClockReading(clock, remaining, now());
         }
         this.opponentDisconnectDeadline = now() + Math.max(0, m.number(Game.OpponentOfflineNotify.countdown_time));
       } else if (messageId === GoGameMessageID.GC_OPPONENT_RECONNECT_NOTIFY && m.number(Game.OpponentReconnectNotify.reconnect_uid) === this.players[3 - this.color]?.id) {
@@ -1434,6 +1427,7 @@ export class Session {
           this.clocks[user.number(Game.GameUserInfo.stone_color)] = {
             main: user.number(Game.GameUserInfo.remaining_jushi_time),
             periods: user.number(Game.GameUserInfo.remaining_dumiao_num),
+            ...(!user.has(Game.GameUserInfo.remaining_dumiao_num) && { confirmedPeriods: null }),
             byoyomi: user.number(Game.GameUserInfo.remaining_dumaio_time),
             periodLength:
               m.sub(Game.FetchGameEnvResponse.game_rule).number(Game.GameRule.dumiao_time) || this.matchSettings?.byoyomi || DuMiaoConst.DU_MIAO_60_SEC,
@@ -1528,16 +1522,13 @@ export class Session {
   }
   // Undoes the action that is still waiting for its acknowledgement.
   rollbackMove() {
-    if (this.pendingMove) {
-      this.board = this.pendingMove.board;
-      this.clocks = this.pendingMove.clocks;
-      this.pendingMove = null;
-    }
-    if (this.pendingPass) {
-      this.board = this.pendingPass.board;
-      this.clocks = this.pendingPass.clocks;
-      this.pendingPass = null;
-    }
+    const pending = this.pendingMove ?? this.pendingPass;
+    if (!pending) return;
+    this.board = pending.board;
+    // A rejected move rolls back the optimistic clock, but a Fox clock update
+    // received while it was pending still applies.
+    this.clocks = { ...pending.clocks, ...pending.clockUpdates };
+    this.pendingMove = this.pendingPass = null;
   }
   clock(color: number, m: Message, previous = this.clocks[color]) {
     if (m.has(Game.GameCountdownNotify.remaining_jushi_time) && (m.number(Game.GameCountdownNotify.remaining_jushi_time) > 0 || m.has(Game.GameCountdownNotify.remaining_dumiao_time))) {
@@ -1573,38 +1564,44 @@ export class Session {
     if (!clock) return false;
     const reading = clockReading(clock, time - clock.at);
     if (reading.periods !== clock.periods) {
-      clock.periods = reading.periods;
-      if (reading.periods > 0) Object.assign(clock, {
-        main: reading.main, byoyomi: reading.seconds, at: time,
-      });
+      if (reading.periods > 0) storeClockReading(clock, reading, time);
+      else {
+        if (clock.confirmedPeriods === undefined) clock.confirmedPeriods = clock.periods;
+        clock.periods = 0;
+      }
       return true;
     }
     return false;
   }
   readClock(color: number, m: Message, countdown = false) {
-    if (m.has(Game.GameCountdownNotify.remaining_jushi_time)) {
+    const hasMain = m.has(Game.GameCountdownNotify.remaining_jushi_time);
+    const hasPeriods = m.has(Game.GameCountdownNotify.remaining_dumiao_num);
+    if (hasMain || hasPeriods) {
       const time = now();
       const previous = this.clocks[color];
       const control = this.board.timeControl ?? this.matchSettings;
-      let byoyomi = m.number(Game.GameCountdownNotify.remaining_dumiao_time);
+      const main = m.number(Game.GameCountdownNotify.remaining_jushi_time, previous?.main ?? 0);
+      const periods = m.number(Game.GameCountdownNotify.remaining_dumiao_num, previous?.periods ?? 0);
+      let byoyomi = m.number(Game.GameCountdownNotify.remaining_dumiao_time, previous?.byoyomi ?? 0);
       // 0080c930 clamps a full initial-period countdown notification to the
       // already displayed seconds. Move confirmations still reset the period.
-      if (countdown && previous && control && m.number(Game.GameCountdownNotify.remaining_jushi_time) === 0 &&
-          m.number(Game.GameCountdownNotify.remaining_dumiao_num) > 0 && m.number(Game.GameCountdownNotify.remaining_dumiao_num) === control.periods &&
+      if (countdown && previous && control && hasMain && hasPeriods && main === 0 &&
+          periods > 0 && periods === control.periods &&
           byoyomi > 0 && byoyomi === control.byoyomi) {
         const elapsed = this.board.turn === color && !this.paused && !this.pending && !this.counting &&
           !this.pendingConfirmation && !(color !== this.color && this.opponentDisconnectDeadline != null)
           ? time - previous.at : 0;
         byoyomi = Math.min(byoyomi, clockReading(previous, elapsed, DuMiaoConst.DU_MIAO_60_SEC, color === this.color).seconds);
       }
-      this.clocks[color] = {
-        main: m.number(Game.GameCountdownNotify.remaining_jushi_time),
-        periods: m.number(Game.GameCountdownNotify.remaining_dumiao_num),
-        byoyomi,
-        periodLength:
-          this.clocks[color]?.periodLength || this.matchSettings?.byoyomi || DuMiaoConst.DU_MIAO_60_SEC,
-        at: time,
+      const clock = this.clocks[color] = {
+        main, periods, byoyomi,
+        ...(!hasPeriods && { confirmedPeriods: previous ? (previous.confirmedPeriods === undefined
+          ? previous.periods : previous.confirmedPeriods) : null }),
+        periodLength: previous?.periodLength || this.matchSettings?.byoyomi || DuMiaoConst.DU_MIAO_60_SEC,
+        at: !hasMain && !m.has(Game.GameCountdownNotify.remaining_dumiao_time) ? previous?.at ?? time : time,
       };
+      const pending = this.pendingMove ?? this.pendingPass;
+      if (pending) (pending.clockUpdates ??= {})[color] = { ...clock };
     }
   }
   private colorForUid(uid: number) {
@@ -1617,7 +1614,7 @@ export class Session {
     if (!this.paused && clock && this.phase === "playing" && !this.pending && !this.counting &&
         !this.pendingConfirmation && !(color !== this.color && this.opponentDisconnectDeadline != null)) {
       const reading = clockReading(clock, Math.max(0, time - clock.at), DuMiaoConst.DU_MIAO_60_SEC, color === this.color);
-      Object.assign(clock, { main: reading.main, periods: reading.periods, byoyomi: reading.seconds });
+      storeClockReading(clock, reading);
     }
     for (const clock of Object.values(this.clocks)) clock.at = time;
     this.paused = paused;
@@ -2028,12 +2025,7 @@ export class Session {
     const clock = this.clocks[color];
     if (clock) {
       const remaining = clockReading(clock, now() - clock.at);
-      Object.assign(clock, {
-        main: remaining.main,
-        periods: remaining.periods,
-        byoyomi: remaining.seconds,
-        at: now(),
-      });
+      storeClockReading(clock, remaining, now());
     }
     if (this.clocks[3 - color]) this.clocks[3 - color].at = now();
   }

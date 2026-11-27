@@ -58,6 +58,11 @@ export function clockReading(clock: Clock, elapsed = 0, periodLength = 60, own =
   return { main: 0, periods, seconds, overtime: true };
 }
 
+export function storeClockReading(clock: Clock, reading: ReturnType<typeof clockReading>, at = clock.at) {
+  if (reading.periods !== clock.periods && clock.confirmedPeriods === undefined) clock.confirmedPeriods = clock.periods;
+  Object.assign(clock, { main: reading.main, periods: reading.periods, byoyomi: reading.seconds, at });
+}
+
 interface PlayerAnnouncements {
   periods: number | null;
   sawMain: boolean;
@@ -67,6 +72,7 @@ interface PlayerAnnouncements {
 export class ByoyomiAnnouncements {
   play: (name: string) => void;
   game: string | null = null;
+  private archiveId?: string;
   turn: string | null = null;
   said = new Set<string>();
   players = new Map<number, PlayerAnnouncements>();
@@ -76,27 +82,32 @@ export class ByoyomiAnnouncements {
   }
   reset() {
     this.game = null;
+    this.archiveId = undefined;
     this.turn = null;
     this.said = new Set<string>();
     this.players.clear();
   }
   update(state: SessionState, time = Date.now() / 1000) {
+    if (state.phase === "reconnecting" || state.phase === "resuming") {
+      this.turn = null;
+      return;
+    }
     if (state.phase !== "playing") {
       this.reset();
       return;
     }
     const game = `${state.gameId ?? ""}:${state.color}`;
-    if (game !== this.game) {
+    if (game !== this.game || (this.archiveId && state.archiveId && this.archiveId !== state.archiveId)) {
       this.reset();
       this.game = game;
     }
+    this.archiveId = state.archiveId ?? this.archiveId;
     const active = !state.paused && !state.pending && !state.counting && !state.confirmation &&
       !(state.turn === 3 - state.color && state.opponentDisconnectDeadline != null);
+    const periodVoices: number[] = [];
     let current: {
-      clock: Clock;
       reading: ReturnType<typeof clockReading>;
       player: PlayerAnnouncements;
-      previousPeriods: number | null;
     } | undefined;
     for (const color of [1, 2]) {
       const clock = state.clocks[color];
@@ -109,16 +120,21 @@ export class ByoyomiAnnouncements {
       const reading = clockReading(clock,
         active && state.turn === color ? Math.max(0, time - clock.at) : 0,
         60, color === state.color);
-      const previousPeriods = player.periods;
-      player.periods = reading.periods;
+      const confirmedPeriods = clock.confirmedPeriods === undefined ? clock.periods : clock.confirmedPeriods;
+      if (confirmedPeriods !== null) {
+        if (player.periods !== null && player.periods !== confirmedPeriods && (confirmedPeriods === 1 || confirmedPeriods === 2))
+          periodVoices.push(confirmedPeriods);
+        player.periods = confirmedPeriods;
+      }
       player.sawMain ||= !reading.overtime;
-      if (state.turn === color) current = { clock, reading, player, previousPeriods };
+      if (state.turn === color) current = { reading, player };
     }
     if (!active || !current) {
       this.turn = null;
+      for (const periods of periodVoices) this.play(`periods-${periods}`);
       return;
     }
-    const { clock, reading, player, previousPeriods } = current;
+    const { reading, player } = current;
     const turn = `${state.moves}:${state.turn}`;
     if (turn !== this.turn) {
       this.said.clear();
@@ -133,14 +149,7 @@ export class ByoyomiAnnouncements {
       player.byoyomiAnnounced = true;
       this.play("byoyomi-start");
     }
-    // Native panel 008ef830 reacts to changes in the displayed period count,
-    // from a local own-clock rollover or either player’s server update. The
-    // periodLength - 2 guard limits voices to the start of the new period.
-    if (reading.overtime && previousPeriods !== null && previousPeriods > 0 &&
-        reading.periods !== previousPeriods && [1, 2].includes(reading.periods) &&
-        reading.seconds >= (clock.periodLength || 60) - 2) {
-      this.play(`periods-${reading.periods}`);
-    }
+    for (const periods of periodVoices) this.play(`periods-${periods}`);
     if (reading.overtime && reading.seconds >= 1 && reading.seconds <= 9) {
       const key = `${reading.periods}:${reading.seconds}`;
       if (!this.said.has(key)) {
