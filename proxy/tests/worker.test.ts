@@ -77,13 +77,17 @@ test('Worker authenticates upgrades and relays opaque binary chunks in both dire
     assert.equal(records.includes('a'.repeat(43)), false, 'proxy access tokens are never logged');
     for (const initiator of ['tcp_eof', 'websocket_close']) {
       const start = logs.length;
+      // The WebSocket upgrade can arrive before Node handles the TCP connection.
+      const accepted = new Promise<Socket>(resolve => tcp.once('connection', resolve));
       const response = await mf.dispatchFetch(endpoint, { headers });
-      const peer = response.webSocket!; ws = peer; peer.accept();
+      assert.equal(response.status, 101);
+      const peer = response.webSocket;
+      assert.ok(peer);
+      ws = peer; peer.accept();
       const ended = new Promise(resolve => peer.addEventListener('close', resolve, { once: true }));
-      if (initiator === 'tcp_eof') {
-        const socket = [...sockets].at(-1)!;
-        socket.end();
-      } else peer.close(1000, 'done');
+      const socket = await accepted;
+      if (initiator === 'tcp_eof') socket.end();
+      else peer.close(1000, 'done');
       if (initiator === 'tcp_eof') await ended;
       for (let i = 0; i < 100 && !logs.slice(start).join('\n').includes('proxy_closed'); i++)
         await new Promise(resolve => setTimeout(resolve, 10));
