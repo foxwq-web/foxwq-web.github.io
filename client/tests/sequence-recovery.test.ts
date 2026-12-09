@@ -56,6 +56,25 @@ test("matching and absent heartbeat sequences do not recover; mismatches are sco
   } finally { s.close(); }
 });
 
+test("a delayed startup snapshot preserves pending and confirmed opening moves", () => {
+  const { session: s, sounds, reply, snapshot } = setup();
+  try {
+    s.synSeqId = 0;
+    s.play(15, 3);
+    const openingSnapshot = { 4: [], 5: { 1: 0 } };
+    snapshot(openingSnapshot);
+    assert.deepEqual(s.board.moves, [[1, 15, 3]]);
+    assert.equal(s.awaitingMove, true);
+
+    reply(ID.GC_SET_PIECE_NOTIFY, { 1: 15, 2: 3, 3: 1, 5: { 1: 1 } });
+    snapshot(openingSnapshot);
+    assert.deepEqual(s.board.moves, [[1, 15, 3]]);
+    assert.equal(s.pending, false);
+    assert.equal(s.synSeqId, 1);
+    assert.deepEqual(sounds, ["stone"]);
+  } finally { s.close(); }
+});
+
 test("recovery coalesces signals, blocks every action, and only a matching snapshot restores an optimistic board", () => {
   const { session: s, sounds, reply, snapshot, mismatch, requests } = setup();
   try {

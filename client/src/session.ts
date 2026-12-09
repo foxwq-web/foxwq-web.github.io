@@ -322,7 +322,7 @@ export class Session {
       moves: this.board.moves.length,
       result: this.result,
       resignationResult: this.phase === "playing" && this.awaitingResignation && this.roomExit !== "resigning"
-        ? game.resultLabel(3 - this.color, null, "R") : undefined,
+        ? game.resultLabel(3 - this.color, null, this.board.moves.length <= 10 ? "Void" : "R") : undefined,
       game_over: this.gameOver,
       time: this.matchSettings ? game.timeLabel(this.matchSettings) : "",
       totalPeriods: this.board.timeControl?.periods,
@@ -1120,6 +1120,13 @@ export class Session {
           if (!room.completeBodyIdentity) return;
           if (!m.has(Game.FetchGameEnvResponse.check_syn)) throw Error("game snapshot has no synchronization state");
         }
+      }
+      if (messageId === GoGameMessageID.GC_FETCH_GAME_ENV_REQUEST && this.phase === "playing" &&
+          !this.gameEnvRecovery && Object.values(room.roomKey).join(":") === this.boardRoomKey &&
+          m.number(Game.FetchGameEnvResponse.game_state) !== GameStatus.GS_END) {
+        // Fox can send the startup snapshot after we have already played.
+        const sequence = m.sub(Game.FetchGameEnvResponse.check_syn).number(Game.CheckSyn.syn_seq_id);
+        if (sequence < this.synSeqId || (sequence === this.synSeqId && this.pending)) return;
       }
       const confirmsMove = messageId === GoGameMessageID.GC_SET_PIECE_NOTIFY && this.pendingMove &&
         this.pendingMove.color === m.number(Game.SetPieceNotify.color) &&

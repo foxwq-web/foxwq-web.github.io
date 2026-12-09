@@ -180,7 +180,7 @@ test('a pass confirmation preserves the resignation preview until the server res
     s.passTurn();
     s.resign();
     notify(GoGameMessageID.GC_SKIP_SET_PIECE_NOTIFY, {});
-    assert.equal(s.snapshot().resignationResult, 'W+R');
+    assert.equal(s.snapshot().resignationResult, 'Void');
     assert.equal(s.pending, true);
     assert.equal(s.board.passes, 1);
     notify(GoGameMessageID.GC_SET_GAME_END_NOTIFY, { 1: 0, 2: 1, 3: 50 });
@@ -1111,11 +1111,11 @@ test('time controls use compact minute and byoyomi notation', () => {
 
 
 test('resignation previews the result and returns to live play on rejection', () => {
-  for (const color of [1, 2]) {
+  for (const [moves, color, result] of [[10, 1, 'Void'], [11, 1, 'W+R'], [11, 2, 'B+R']] as const) {
     const {s, notify} = countingSession();
     try {
       s.color = color;
-      const result = color === 1 ? 'W+R' : 'B+R';
+      for (let x = 0; x < moves; x++) s.board.play(x, 3);
       s.resign();
       assert.equal(s.snapshot().phase, 'playing');
       assert.equal(s.snapshot().game_over, false);
@@ -1133,7 +1133,9 @@ test('resignation previews the result and returns to live play on rejection', ()
       assert.equal(s.snapshot().game_over, false);
       assert.equal(s.snapshot().resignationResult, result);
       assert.equal(s.snapshot().pending, true);
-      notify(GoGameMessageID.GC_SET_GAME_END_NOTIFY, {1: 0, 2: 3 - color, 3: -1, 4: 3});
+      notify(GoGameMessageID.GC_SET_GAME_END_NOTIFY, result === 'Void'
+        ? {1: 0, 2: 3 - color, 3: 0, 4: 8}
+        : {1: 0, 2: 3 - color, 3: -1, 4: 3});
       assert.equal(s.snapshot().phase, 'finished');
       assert.equal(s.snapshot().game_over, true);
       assert.equal(s.snapshot().result, result);
