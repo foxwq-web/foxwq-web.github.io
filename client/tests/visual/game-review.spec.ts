@@ -1,6 +1,44 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect } from 'playwright/test';
 
+test('a history review opens player cards while its URL works in a new tab without a Fox session', async ({ page, context }) => {
+  await context.route('https://h5.foxwq.com/**/YHWQFetchChess?*', route => route.fulfill({
+    json: { result: 0, chess: '(;GM[1]SZ[19]PB[hmm5678]PW[黑白双杀29]RE[B+R];B[pd];W[dp])' },
+  }));
+  await page.goto('/?dev-screen=matchmaking');
+  const lobbyPlayer = page.locator('#matchmaking-player .player-name');
+  await lobbyPlayer.click();
+  const card = page.getByRole('dialog');
+  const historyLink = card.getByRole('row').filter({ hasText: 'hmm5678' }).getByRole('link');
+  const url = new URL((await historyLink.getAttribute('href'))!, page.url()).href;
+  await historyLink.click();
+
+  await expect(page).toHaveURL(url);
+  await expect(page.locator('#game-result')).toHaveText('B+R');
+  await expect(card).toBeHidden();
+  for (const [color, name] of [['black', 'hmm5678'], ['white', '黑白双杀29']]) {
+    const player = page.locator(`#${color}-player`).getByRole('button', { name });
+    await player.click();
+    await expect(card.getByRole('heading')).toContainText(name);
+    if (color === 'white') await expect(card.locator('tbody tr')).toHaveCount(20);
+    await page.keyboard.press('Escape');
+  }
+
+  await page.goBack();
+  await expect(lobbyPlayer).toBeVisible();
+  await page.goForward();
+  await expect(page.locator('.player-panel .player-name')).toHaveCount(2);
+
+  const direct = await context.newPage();
+  await direct.goto(url);
+  await expect(direct.locator('#game-result')).toHaveText('B+R');
+  await expect(direct.locator('#black-player-name')).toHaveText('hmm5678');
+  await expect(direct.locator('#white-player-name')).toHaveText('黑白双杀29');
+  await expect(direct.locator('.player-panel .player-name')).toHaveCount(0);
+  await direct.locator('#review-previous').click();
+  await expect(direct.locator('#review-next')).toBeEnabled();
+});
+
 test('review changes the URL on demand and keeps player cards and the connected lobby', async ({ page }) => {
   await page.goto('/?dev-screen=finished-resign');
   await expect(page.locator('#game-result')).toHaveText('W+R');

@@ -1,4 +1,4 @@
-import { createPortal, memo, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'preact/compat';
+import { createPortal, memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'preact/compat';
 import { formatDateTime } from './date-time';
 import type { Controller } from './controller';
 import type { PlayerInfo, PlayerInfoSeed } from './player-info';
@@ -36,12 +36,12 @@ export function PlayerName({ controller: c, uid, name, rank = '', country, wins,
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null), card = useRef<HTMLDialogElement>(null);
   const cardId = useId();
-  const info = c.state.session.playerInfo;
+  const info = useSyncExternalStore(c.subscribe, () => c.state.session.playerInfo);
   const visible = open && info?.uid === uid && info?.anchor === cardId;
-  const close = () => {
+  const close = useCallback(() => {
     card.current?.close();
     setOpen(false);
-  };
+  }, []);
   const show = () => {
     if (!uid) return;
     c.session.playerInfo.open(uid, name, rank, cardId, { country, wins, losses });
@@ -104,13 +104,13 @@ export function PlayerName({ controller: c, uid, name, rank = '', country, wins,
       <button type="button" className="player-info-close text-button" onClick={close}>
         <span className="clear-icon" />
       </button>
-      <InfoContent info={info} aiPlayers={c.state.session.aiPlayers} />
+      <InfoContent info={info} aiPlayers={c.state.session.aiPlayers} onReview={close} />
     </dialog>, document.body)}
   </>;
 }
 // Keep the history table stable during parent clock updates.
-const InfoContent = memo(function InfoContent({ info: h, aiPlayers }: {
-  info: PlayerInfo; aiPlayers?: number[];
+const InfoContent = memo(function InfoContent({ info: h, aiPlayers, onReview }: {
+  info: PlayerInfo; aiPlayers?: number[]; onReview: () => void;
 }) {
   const progress: ReactNode[] = [];
   if (h.promotion && h.rank !== '9d' && !h.rank.endsWith('p')) progress.push(<span key="up">{h.promotion} wins to promote{h.doublePromotion ? ` (${h.doublePromotion} for 2 ranks)` : ''}</span>);
@@ -152,7 +152,9 @@ const InfoContent = memo(function InfoContent({ info: h, aiPlayers }: {
               onClick={event => {
                 if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                 event.preventDefault();
-                navigateTo(event.currentTarget.pathname);
+                const color = g.color === 'Black' ? 1 : 2;
+                onReview();
+                navigateTo(event.currentTarget.pathname, { reviewPlayers: { [color]: h.uid, [3 - color]: g.opponentId } });
               }} />
           </td>
           <td className="history-opponent-cell"><span className="history-opponent"><span className={`player-stone ${g.color === 'Black' ? 'white' : 'black'}`} />

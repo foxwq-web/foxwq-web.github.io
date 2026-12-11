@@ -15,6 +15,7 @@ import {
 } from "preact/compat";
 import { BoardView, coordinateGutterPixels } from "./BoardView";
 import { Controller } from "./controller";
+import type { ReviewPlayers } from "./routes";
 import {
   boardAvailable,
   quitRoomPrompt,
@@ -70,10 +71,15 @@ const TimeControls = memo(function TimeControls({ fields, populations, selected,
   );
 });
 
-function Player({ state, color, controller }: { state: UIState; color: number; controller: Controller }) {
+type ReviewProfiles = { controller: Controller; players: ReviewPlayers };
+
+function Player({ state, color, controller, reviewProfiles }: {
+  state: UIState; color: number; controller: Controller; reviewProfiles?: ReviewProfiles;
+}) {
   const s = state.session,
     name = color === 1 ? "black" : "white",
     player = s.players[color];
+  const reviewUid = reviewProfiles?.players[color];
   const loading = ["joining", "resuming"].includes(s.phase);
   const komi = color === 1 ? Math.max(0, -s.komi) : Math.max(0, s.komi);
   const clock = s.clocks[color];
@@ -109,7 +115,8 @@ function Player({ state, color, controller }: { state: UIState; color: number; c
       </> : <>
       <p id={`${name}-player-title`} className="player-title">
         <span className={`player-stone ${name}`} />
-        <PlayerName controller={controller} id={`${name}-player-name`} uid={player?.id}
+        <PlayerName controller={reviewProfiles && reviewUid ? reviewProfiles.controller : controller}
+          id={`${name}-player-name`} uid={reviewUid ?? player?.id}
           name={player?.name || (color === 1 ? "Black" : "White")} rank={player?.rank} country={player?.country} />
       </p>
       <p
@@ -157,9 +164,10 @@ function countingText(s: UIState["session"]) {
   return `${score.winner === "Black wins" ? "B" : "W"}+${margin ?? ""}`;
 }
 
-export function App({ controller: c, recordError }: {
+export function App({ controller: c, recordError, reviewProfiles }: {
   controller: Controller;
   recordError?: string;
+  reviewProfiles?: ReviewProfiles;
 }) {
   const [coordinates, setCoordinates] = useState(rememberedCoordinates);
   useEffect(() => rememberCoordinates(coordinates), [coordinates]);
@@ -433,8 +441,9 @@ export function App({ controller: c, recordError }: {
                 state={displayState}
                 controller={c}
                 color={3 - bottomColor}
+                reviewProfiles={reviewProfiles}
               />
-              <Player key={bottomColor} state={displayState} controller={c} color={bottomColor} />
+              <Player key={bottomColor} state={displayState} controller={c} color={bottomColor} reviewProfiles={reviewProfiles} />
               <button
                 id="quit-room"
                 className="button secondary"

@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'preact/compat';
 import { App } from './Application';
 import { useRecordedGame } from './RecordedGame';
 import type { Controller } from './controller';
-import { recordedGameId } from './routes';
+import { recordedGameId, type ReviewPlayers } from './routes';
 
 const subscribe = (listener: () => void) => {
   window.addEventListener('popstate', listener);
@@ -47,5 +47,9 @@ export function AppRouter({ initializeController }: { initializeController: Init
   // Keep the current board mounted until the archive controller is ready.
   // Both sources render through the same App, so the handoff preserves its DOM.
   const controller = id ? record.controller ?? live : live;
-  return controller ? <App controller={controller} recordError={id ? record.error || undefined : undefined} /> : null;
+  // The history entry supplies IDs, but only this tab's live controller can load cards.
+  const players: ReviewPlayers | undefined = id && record.controller ? history.state?.reviewPlayers : undefined;
+  const reviewProfiles = live && players ? { controller: live, players } : undefined;
+  return controller ? <App controller={controller} recordError={id ? record.error || undefined : undefined}
+    reviewProfiles={reviewProfiles} /> : null;
 }

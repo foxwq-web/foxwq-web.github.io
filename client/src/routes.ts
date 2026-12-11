@@ -56,8 +56,10 @@ export function recordedGameId(path = location.pathname) {
 
 export const livePaths = ['/', '/matchmaking', '/play'] as const;
 
+export type ReviewPlayers = Partial<Record<number, number>>;
+
 // Notify both the app router and the live controller about local navigation.
-export function navigateTo(path: string) {
-  history.pushState(null, '', path);
+export function navigateTo(path: string, state: { reviewPlayers: ReviewPlayers } | null = null) {
+  history.pushState(state, '', path);
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
