@@ -298,9 +298,10 @@ dialog.quest-panel:not([open]) { display: none; }
 #game-state-title.is-error { min-width: 0; white-space: normal; }
 .actions { display: flex; gap: var(--action-gap); }
 .actions > button { flex: 1; }
+#save-sgf { --download-gap: calc(var(--action-gap) / 2); }
 #game-downloads {
   display: inline-flex;
-  margin-inline-start: calc(var(--action-gap) / 2);
+  margin-inline-start: var(--download-gap);
   /* The download path ends 32 units above the bottom of its 512-unit viewBox. */
   vertical-align: calc(var(--icon-size) / -16);
 }
@@ -312,9 +313,20 @@ dialog.quest-panel:not([open]) { display: none; }
 #dev-menu input[type="file"] { height: auto; margin-top: 8px; }
 #dev-screen-tools li { margin-block: 8px; }
 
-button.player-name { text-align: left; text-decoration: none; cursor: pointer; }
-button.player-name:hover { text-decoration: underline; }
-.player-name-with-rank { display: inline-flex; align-items: baseline; flex-wrap: wrap; column-gap: calc(var(--player-stone-gap) / 2); }
+button.player-name { text-align: left; }
+@media (hover: hover) {
+  button.player-name:hover { text-decoration: underline; }
+  #save-sgf:enabled:hover { text-decoration: underline; }
+  #save-sgf:enabled:hover::after {
+    /* An invisible glyph carries the native underline across the icon and its gap. */
+    --underline-extension: calc(var(--icon-size) + var(--download-gap));
+    content: "0" / "";
+    color: transparent;
+    font: 1px monospace;
+    letter-spacing: calc(var(--underline-extension) - 1ch);
+    margin-inline-start: calc(-1 * var(--underline-extension));
+  }
+}
 .player-info { --player-info-size: min(400px, calc(100vw - 2 * var(--player-info-inset))); --history-cell-padding: 5px; position: fixed; z-index: 1200; box-sizing: border-box; width: var(--player-info-size); max-width: var(--player-info-size); height: var(--player-info-size); max-height: calc(100dvh - 2 * var(--player-info-inset)); padding: var(--panel-padding); display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--border); background: var(--app-background); color: var(--app-text); font-size: 12px; }
 .player-info { inset: 0; margin: auto; transform: translateY(max(calc(-50dvh + 50% + var(--player-info-inset)), -10dvh)); }
 .player-info:focus { outline: none; }
@@ -407,4 +419,4 @@ button.player-name:hover { text-decoration: underline; }
 
 .player-name-with-rank .player-rank { color: var(--muted-text); white-space: nowrap; }
 /* Keep the flag's 4:3 proportions as the font scales. */
-.player-flag { flex: none; width: calc(11em / 14 * 4 / 3); height: calc(11em / 14); object-fit: contain; }
+.player-flag { margin-inline-end: calc(var(--player-stone-gap) / 2); width: calc(11em / 14 * 4 / 3); height: calc(11em / 14); object-fit: contain; }
