@@ -26,7 +26,7 @@
 *, *::before, *::after { font-family: Arial, sans-serif; font-weight: normal; }
 button:not(:disabled) { cursor: pointer; }
 /* Buttons, text inputs, and clocks use the same control silhouette. */
-.button, .text-input, .clock-display { border-radius: 3px; }
+.button, .text-input, .clock-display, .player-info-close::before { border-radius: 3px; }
 .button {
   background: var(--button-background);
   color: var(--app-text);
@@ -317,6 +317,10 @@ button.player-name:hover { text-decoration: underline; }
 .player-info:not([open]) { display: none; }
 .player-info::backdrop { background: #0004; backdrop-filter: blur(4px); }
 .player-info-close { position: absolute; top: 4px; right: 4px; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-height: 0; padding: 0; }
+@media (hover: hover) {
+  .player-info-close:hover::before { content: ""; position: absolute; inset: 2px; background: var(--button-background); }
+  .player-info-close .clear-icon { position: relative; }
+}
 .player-info > :not(.player-info-games) { flex-shrink: 0; }
 .player-info h2 { display: flex; margin: 0; padding-right: 24px; font-size: 16px; line-height: 22.5px; overflow-wrap: anywhere; }
 .player-info p { margin: 0; }
