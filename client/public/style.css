@@ -400,7 +400,7 @@ button.player-name { text-align: left; }
 .player-info-games th:not(:last-child), .player-info-games td:not(:last-child) { padding-right: 8px; }
 .player-info-games tbody tr { position: relative; }
 .history-game-link { position: absolute; inset: 0; cursor: pointer; }
-.player-info-games tbody tr:has(.history-game-link):hover { background: var(--field-background); }
+.player-info-games tbody tr:has(.history-game-link):hover { background: var(--button-background); }
 .history-opponent { display: flex; align-items: center; gap: 5px; }
 .history-opponent .player-stone { --stone-size: 10px; }
 .history-opponent-name { min-width: 0; max-width: 145px; overflow: hidden; text-overflow: ellipsis; }
