@@ -191,6 +191,16 @@ for (const screen of menu) {
       });
       expect(spacing.panelTop - spacing.quitBottom).toBe(spacing.sidebarGap);
       expect(spacing.reviewTop - spacing.headingBottom).toBe(spacing.panelGap);
+      const iconBaselineOffset = await page.locator('#save-sgf').evaluate(button => {
+        const baseline = document.createElement('span');
+        baseline.style.display = 'inline-block';
+        button.querySelector('#game-result')!.append(baseline);
+        const offset = button.querySelector('svg path')!.getBoundingClientRect().bottom -
+          baseline.getBoundingClientRect().bottom;
+        baseline.remove();
+        return offset;
+      });
+      expect(iconBaselineOffset).toBeCloseTo(0);
       if (test.info().project.name === 'mobile') {
         const download = await page.locator('#game-downloads').boundingBox();
         const quit = await page.locator('#quit-room').boundingBox();
@@ -198,7 +208,6 @@ for (const screen of menu) {
         expect(quit).not.toBeNull();
         const heading = await page.locator('#game-state-heading').boundingBox();
         const title = await page.locator('#game-result').boundingBox();
-        expect(download!.y + download!.height / 2).toBe(heading!.y + heading!.height / 2);
         expect(download!.x - title!.x - title!.width).toBe(spacing.actionGap / 2);
         expect(download!.width).toBe(download!.height);
         expect(quit!.y + quit!.height).toBeLessThan(heading!.y);

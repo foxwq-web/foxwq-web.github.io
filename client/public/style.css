@@ -298,8 +298,12 @@ dialog.quest-panel:not([open]) { display: none; }
 #game-state-title.is-error { min-width: 0; white-space: normal; }
 .actions { display: flex; gap: var(--action-gap); }
 .actions > button { flex: 1; }
-#game-downloads { display: flex; flex-shrink: 0; }
-#save-sgf { display: inline-flex; align-items: center; gap: calc(var(--action-gap) / 2); }
+#game-downloads {
+  display: inline-flex;
+  margin-inline-start: calc(var(--action-gap) / 2);
+  /* The download path ends 32 units above the bottom of its 512-unit viewBox. */
+  vertical-align: calc(var(--icon-size) / -16);
+}
 #dev-menu { position: fixed; top: 8px; right: 8px; z-index: 1100; box-sizing: border-box; max-width: min(320px, calc(100vw - 32px)); max-height: calc(100dvh - 16px); overflow: auto; background: var(--app-background); color: var(--app-text); padding: 6px; font-size: var(--ui-font-size); }
 #dev-menu[open] { border: 1px solid var(--border); padding: var(--panel-padding); }
 #dev-menu summary { cursor: pointer; }
