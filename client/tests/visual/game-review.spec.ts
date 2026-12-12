@@ -2,18 +2,36 @@ import { readFile } from 'node:fs/promises';
 import { test, expect } from 'playwright/test';
 
 test('a history review opens player cards while its URL works in a new tab without a Fox session', async ({ page, context }) => {
-  await context.route('https://h5.foxwq.com/**/YHWQFetchChess?*', route => route.fulfill({
-    json: { result: 0, chess: '(;GM[1]SZ[19]PB[hmm5678]PW[黑白双杀29]RE[B+R];B[pd];W[dp])' },
-  }));
+  let releaseRecord!: () => void;
+  const record = new Promise<void>(resolve => { releaseRecord = resolve; });
+  await context.route('https://h5.foxwq.com/**/YHWQFetchChess?*', async route => {
+    await record;
+    await route.fulfill({ json: { result: 0, chess: '(;GM[1]SZ[19]PB[hmm5678]PW[黑白双杀29]RE[B+R];B[pd];W[dp])' } });
+  });
   await page.goto('/?dev-screen=matchmaking');
   const lobbyPlayer = page.locator('#matchmaking-player .player-name');
   await lobbyPlayer.click();
   const card = page.getByRole('dialog');
   const historyLink = card.getByRole('row').filter({ hasText: 'hmm5678' }).getByRole('link');
   const url = new URL((await historyLink.getAttribute('href'))!, page.url()).href;
-  await historyLink.click();
+  const prefetched = await page.evaluateHandle(async path => {
+    const { PlayerInfoStore }: typeof import('../../src/player-info') = await import(path);
+    const uids: number[] = [];
+    const prefetch = PlayerInfoStore.prototype.prefetch;
+    PlayerInfoStore.prototype.prefetch = function (uid, ...args) {
+      uids.push(uid);
+      return prefetch.call(this, uid, ...args);
+    };
+    return uids;
+  }, '/src/player-info.ts');
+  try {
+    await historyLink.click();
+    await expect(page).toHaveURL(url);
+    await expect.poll(() => prefetched.jsonValue()).toEqual([533723285, 531127799]);
+  } finally {
+    releaseRecord();
+  }
 
-  await expect(page).toHaveURL(url);
   await expect(page.locator('#game-result')).toHaveText('B+R');
   await expect(card).toBeHidden();
   for (const [color, name] of [['black', 'hmm5678'], ['white', '黑白双杀29']]) {

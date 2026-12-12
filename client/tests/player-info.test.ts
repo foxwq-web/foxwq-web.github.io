@@ -157,13 +157,15 @@ test('preload runs both reads before hover, deduplicates in-flight work and pres
   const store = new PlayerInfoStore(fields => { sent.push(fields); }, () => { changes++; }, config,
     async () => { calls++; return new Promise(resolve => { finish = resolve; }); });
   try {
-    const info = store.prefetch(42, 'River')!;
+    const info = store.prefetch(42, '')!;
     assert.equal(store.current, null);
     assert.equal(changes, 0);
     assert.equal(sent.length, 1);
     assert.equal(calls, 1); // HTTP started before the native response arrived.
-    store.prefetch(42, 'River'); store.open(42, 'River', '', 'name');
+    store.prefetch(42, 'River'); store.open(42, 'River', '3d', 'name');
     assert.equal(store.current, info);
+    assert.equal(info.name, 'River');
+    assert.equal(info.rank, '3d');
     assert.equal(sent.length, 1);
     assert.equal(calls, 1);
     store.receive(decode(encode({ 1: 0, 2: sent[0][3], 3: 42, 9: { 2: '+-' } })));

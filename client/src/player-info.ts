@@ -118,6 +118,8 @@ export class PlayerInfoStore {
   open(uid: number, name: string, rank = '', anchor?: string, seed: PlayerInfoSeed = {}) {
     const info = this.prefetch(uid, name, rank, seed);
     if (!info) return;
+    info.name ||= name;
+    info.rank ||= rank;
     // Room locations can change independently of cached results and history.
     // Refresh the small profile response on reopening, without refetching games.
     if (info.rooms !== undefined && !info.summaryLoading) {

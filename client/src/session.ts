@@ -1031,10 +1031,14 @@ export class Session {
       this.changed();
     }
   }
+  get canLoadPlayerInfo() {
+    return !!this.fgwConnection && this.fgwConnection !== this.pendingGateway && !this.fgwConnection.closed &&
+      this.uid > 0 && this.token.length > 0;
+  }
   private preloadPlayerInfo() {
     const generation = this.generation;
     queueMicrotask(() => {
-      if (generation !== this.generation || !this.fgwConnection || this.fgwConnection.closed || !this.token.length) return;
+      if (generation !== this.generation || !this.canLoadPlayerInfo) return;
       if (this.account) this.playerInfo.prefetch(this.uid, this.account.name, this.account.rank, this.account);
       for (const player of Object.values(this.players)) {
         if (player.id) this.playerInfo.prefetch(player.id, player.name, player.rank, player);
